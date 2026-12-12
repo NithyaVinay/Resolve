@@ -1,0 +1,184 @@
+import { db } from './database'
+import {
+  createBackupPayload,
+  parseBackupJson,
+  validateBackupData,
+  type BackupValidationResult,
+  type DatabaseSnapshot,
+  type ResolveBackupPayload,
+} from '../domain/backup'
+import {
+  buildMergePlan,
+  computeSnapshotDigest,
+  defaultDecisionsForPlan,
+  type ConflictResolutionDecision,
+  type ConflictStrategy,
+  type MergePlan,
+} from '../domain/merge'
+import type { CheckIn, Habit, ProgressEntry, Resolution, ResolutionReview } from '../domain/types'
+
+export class StaleMergePlanError extends Error {
+  constructor(message = 'Local data changed after the recovery preview was generated. Refresh the preview and try again.') {
+    super(message)
+    this.name = 'StaleMergePlanError'
+  }
+}
+
+export interface BackupPreviewResult {
+  validation: BackupValidationResult
+  plan: MergePlan | null
+}
+
+export interface ApplyMergeResult {
+  appliedCounts: {
+    resolutions: number
+    entries: number
+    habits: number
+    checkIns: number
+    reviews: number
+  }
+  totalApplied: number
+  skippedCount: number
+}
+
+export async function loadLocalSnapshot(): Promise<DatabaseSnapshot> {
+  const [resolutions, entries, habits, checkIns, reviews] = await Promise.all([
+    db.resolutions.toArray(),
+    db.entries.toArray(),
+    db.habits.toArray(),
+    db.checkIns.toArray(),
+    db.reviews.toArray(),
+  ])
+  return { resolutions, entries, habits, checkIns, reviews }
+}
+
+export async function exportBackupPayload(): Promise<ResolveBackupPayload> {
+  const snapshot = await loadLocalSnapshot()
+  return createBackupPayload(snapshot)
+}
+
+export async function previewBackupImport(
+  rawText: string,
+  strategy: ConflictStrategy = 'keep-newest',
+): Promise<BackupPreviewResult> {
+  const parsed = parseBackupJson(rawText)
+  if (parsed.error) {
+    return {
+      validation: {
+        valid: false,
+        payload: null,
+        collections: { resolutions: [], entries: [], habits: [], checkIns: [], reviews: [] },
+        fatalErrors: [parsed.error],
+        recordIssues: [],
+      },
+      plan: null,
+    }
+  }
+
+  const snapshot = await loadLocalSnapshot()
+  const validation = validateBackupData(parsed.data, snapshot)
+  if (!validation.valid) {
+    return { validation, plan: null }
+  }
+
+  const plan = buildMergePlan(validation, snapshot, strategy)
+  return { validation, plan }
+}
+
+export async function applyBackupMergePlan(
+  plan: MergePlan,
+  decisions: Record<string, ConflictResolutionDecision> = defaultDecisionsForPlan(plan),
+): Promise<ApplyMergeResult> {
+  const conflictMap = new Map(plan.conflicts.map(c => [c.key, c]))
+
+  return db.transaction(
+    'rw',
+    db.resolutions,
+    db.entries,
+    db.habits,
+    db.checkIns,
+    db.reviews,
+    async () => {
+      const currentSnapshot = await loadLocalSnapshot()
+      if (computeSnapshotDigest(currentSnapshot) !== plan.snapshotDigest) {
+        throw new StaleMergePlanError()
+      }
+
+      const toPutResolutions: Resolution[] = []
+      const toPutHabits: Habit[] = []
+      const toPutEntries: ProgressEntry[] = []
+      const toPutCheckIns: CheckIn[] = []
+      const toPutReviews: ResolutionReview[] = []
+      const checkInIdsToDelete: string[] = []
+      const reviewIdsToDelete: string[] = []
+
+      let skippedCount = plan.invalidIssues.length
+
+      for (const item of plan.records) {
+        if (item.classification === 'identical') {
+          skippedCount += 1
+          continue
+        }
+        if (item.classification === 'conflicting') {
+          const conflict = item.conflictKey ? conflictMap.get(item.conflictKey) : undefined
+          const choice = decisions[item.key] ?? conflict?.recommendedDecision ?? 'keep-local'
+          if (choice !== 'use-imported') {
+            skippedCount += 1
+            continue
+          }
+          if (conflict && conflict.localRecord.id !== conflict.importedRecord.id) {
+            if (conflict.entityType === 'checkIn') checkInIdsToDelete.push(conflict.localRecord.id)
+            if (conflict.entityType === 'review') reviewIdsToDelete.push(conflict.localRecord.id)
+          }
+        }
+
+        if (item.entityType === 'resolution') toPutResolutions.push(item.record as Resolution)
+        else if (item.entityType === 'habit') toPutHabits.push(item.record as Habit)
+        else if (item.entityType === 'entry') toPutEntries.push(item.record as ProgressEntry)
+        else if (item.entityType === 'checkIn') toPutCheckIns.push(item.record as CheckIn)
+        else if (item.entityType === 'review') toPutReviews.push(item.record as ResolutionReview)
+      }
+
+      const effectiveResolutionIds = new Set([
+        ...currentSnapshot.resolutions.map(r => r.id),
+        ...toPutResolutions.map(r => r.id),
+      ])
+
+      const validHabits = toPutHabits.filter(
+        h => !h.resolutionId || effectiveResolutionIds.has(h.resolutionId),
+      )
+      const validEntries = toPutEntries.filter(e => effectiveResolutionIds.has(e.resolutionId))
+
+      const effectiveHabitIds = new Set([
+        ...currentSnapshot.habits.map(h => h.id),
+        ...validHabits.map(h => h.id),
+      ])
+      const validCheckIns = toPutCheckIns.filter(c => effectiveHabitIds.has(c.habitId))
+
+      if (checkInIdsToDelete.length > 0) await db.checkIns.bulkDelete(checkInIdsToDelete)
+      if (reviewIdsToDelete.length > 0) await db.reviews.bulkDelete(reviewIdsToDelete)
+
+      if (toPutResolutions.length > 0) await db.resolutions.bulkPut(toPutResolutions)
+      if (validHabits.length > 0) await db.habits.bulkPut(validHabits)
+      if (validEntries.length > 0) await db.entries.bulkPut(validEntries)
+      if (validCheckIns.length > 0) await db.checkIns.bulkPut(validCheckIns)
+      if (toPutReviews.length > 0) await db.reviews.bulkPut(toPutReviews)
+
+      const appliedCounts = {
+        resolutions: toPutResolutions.length,
+        entries: validEntries.length,
+        habits: validHabits.length,
+        checkIns: validCheckIns.length,
+        reviews: toPutReviews.length,
+      }
+      const totalApplied =
+        appliedCounts.resolutions +
+        appliedCounts.entries +
+        appliedCounts.habits +
+        appliedCounts.checkIns +
+        appliedCounts.reviews
+
+      return { appliedCounts, totalApplied, skippedCount }
+    },
+  )
+}
