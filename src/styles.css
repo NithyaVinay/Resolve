@@ -296,3 +296,63 @@ a { color: inherit; }
 .conflict-btn { width:auto; height:auto; padding:6px 12px; font-size:11px; }
 .dark-theme .recovery-stat, .dark-theme .conflict-card { background:#18201b; }
 @media(max-width:700px){ .recovery-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr));} .conflict-compare{grid-template-columns:1fr;} }
+
+/* Filter controls for resolutions search & category filter */
+.filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.filter-controls input[type="search"],
+.filter-controls input[type="text"],
+.filter-controls input:not([type="checkbox"]):not([type="radio"]) {
+  flex: 1 1 200px;
+  min-width: 160px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 11px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 450;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.filter-controls select {
+  flex: 0 1 180px;
+  min-width: 130px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 11px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 450;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.filter-controls input:focus,
+.filter-controls select:focus {
+  border-color: #789285;
+  box-shadow: 0 0 0 3px rgba(37,77,62,.08);
+  outline: none;
+}
+
+.filter-controls input::placeholder {
+  color: #a0a49d;
+}
+
+.dark-theme .filter-controls input,
+.dark-theme .filter-controls select {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+@media (max-width: 640px) {
+  .filter-controls select {
+    flex: 1 1 100%;
+  }
+}
