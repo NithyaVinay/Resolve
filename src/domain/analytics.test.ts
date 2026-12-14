@@ -292,8 +292,8 @@ describe('calculateHabitResolutionAlignment & analyzeReflectionTrends', () => {
     const alignment = calculateHabitResolutionAlignment(
       res,
       [linkedHabit, unlinkedHabit],
-      entries,
       checkIns,
+      entries,
       '2026-12-10'
     )
     assertAllFinite(alignment)
@@ -307,7 +307,7 @@ describe('calculateHabitResolutionAlignment & analyzeReflectionTrends', () => {
   })
 
   it('analyzes reflection trends and handles empty or single-review inputs safely', () => {
-    const emptyTrend = analyzeReflectionTrends([], [], [], [], [], '2026-12-10')
+    const emptyTrend = analyzeReflectionTrends([], [], [], '2026-12-10')
     assertAllFinite(emptyTrend)
     expect(emptyTrend.reviewCount).toBe(0)
     expect(emptyTrend.trend).toBe('insufficient-data')
@@ -319,7 +319,7 @@ describe('calculateHabitResolutionAlignment & analyzeReflectionTrends', () => {
       makeReview({ id: 'rv-3', date: '2026-12-08', rating: 5 }),
       makeReview({ id: 'rv-4', date: '2026-12-10', rating: 5 })
     ]
-    const trend = analyzeReflectionTrends(reviews, [], [], [], [], '2026-12-10')
+    const trend = analyzeReflectionTrends(reviews, [], [], '2026-12-10')
     assertAllFinite(trend)
     expect(trend.reviewCount).toBe(4)
     expect(trend.trend).toBe('improving')
