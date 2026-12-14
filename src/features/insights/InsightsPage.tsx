@@ -6,6 +6,7 @@ import { ProgressBar } from '../../components/ProgressBar'
 import { repository } from '../../data/repository'
 import type { CheckIn, Habit, ProgressEntry, Resolution, ResolutionReview } from '../../domain/types'
 import { useLocalToday } from '../../hooks/useLocalToday'
+import { isScheduled } from '../../domain/recurrence'
 import {
   analyzeReflectionTrends,
   calculateHabitResolutionAlignment,
@@ -92,7 +93,8 @@ export function InsightsPage() {
   const activeHabits = useMemo(() => habits.filter((x) => !x.archived), [habits])
   const activeResolutions = useMemo(() => resolutions.filter((x) => !x.archived), [resolutions])
 
-  const habitRate = activeHabits.length
+  const scheduledToday = activeHabits.filter(habit => isScheduled(habit.scheduleHistory, today))
+  const habitRate = scheduledToday.length
     ? Math.round(
         (activeHabits.reduce(
           (sum, x) => sum + (checkIns.some((y) => y.habitId === x.id && y.date === today) ? 1 : 0),
@@ -100,6 +102,9 @@ export function InsightsPage() {
         ) /
           activeHabits.length) *
           100
+        (scheduledToday.reduce((sum, x) => sum + (checkIns.some(y => y.habitId === x.id && y.date === today) ? 1 : 0), 0) /
+          scheduledToday.length) *
+          100,
       )
     : 0
 
@@ -113,6 +118,7 @@ export function InsightsPage() {
         .map((habit) => ({
           habit,
           streak: calculateHabitStreaks(checkIns, habit.id, today)
+          streak: calculateHabitStreaks(checkIns, habit.id, today, habit.scheduleHistory),
         }))
         .sort(
           (a, b) =>
@@ -167,7 +173,7 @@ export function InsightsPage() {
         <article className="surface-panel p-5">
           <span className="panel-kicker">Habits completed today</span>
           <p className="insight-number">{habitRate}%</p>
-          <p className="text-muted">Of your active habits</p>
+          <p className="text-muted">Of your habits scheduled today</p>
         </article>
         <article className="surface-panel p-5">
           <span className="panel-kicker">Check-in average</span>
