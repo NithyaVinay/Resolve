@@ -3,7 +3,6 @@ import { isValidDateString, localDateString } from './dates'
 import { progressPercent, totalProgress } from './progress'
 import type { CheckIn, Habit, ProgressEntry, Resolution, ResolutionReview } from './types'
 import { countScheduledDates, isScheduled, previousScheduledDate, type ScheduleVersion } from './recurrence'
-import type { CheckIn, ProgressEntry, Resolution } from './types'
 
 export interface HabitStreakSummary {
   currentStreak: number
@@ -49,91 +48,77 @@ export function recentLocalDates(days: number, today = localDateString()): strin
 }
 
 export function calculateHabitStreaks(
-  checkIns: Pick<CheckIn, 'habitId' | 'date'>[],
+  checkIns: readonly Pick<CheckIn, 'habitId' | 'date'>[],
   habitId: string,
-  today = localDateString()
+  today = localDateString(),
+  history?: readonly ScheduleVersion[]
 ): HabitStreakSummary {
-  const dates = Array.from(
+  const safeToday = safeTodayDate(today)
+  const uniqueDates = Array.from(
     new Set(
       checkIns
-        .filter((item) => item.habitId === habitId && isValidDateString(item.date))
+        .filter(
+          (item) =>
+            item.habitId === habitId &&
+            isValidDateString(item.date) &&
+            item.date <= safeToday &&
+            isScheduled(history, item.date)
+        )
         .map((item) => item.date)
     )
   ).sort()
 
-  if (dates.length === 0) {
+  if (uniqueDates.length === 0) {
+    const expected7d = countScheduledDates(history, shiftLocalDate(safeToday, -6), safeToday)
+    const expected30d = countScheduledDates(history, shiftLocalDate(safeToday, -29), safeToday)
     return {
       currentStreak: 0,
       longestStreak: 0,
-      rate7d: 0,
-      rate30d: 0,
+      rate7d: expected7d ? 0 : 0,
+      rate30d: expected30d ? 0 : 0,
       checked7d: 0,
       checked30d: 0,
       lastCheckInDate: null
     }
   }
 
-  const dateSet = new Set(dates)
-  let longestStreak = 1
-  let run = 1
-  for (let i = 1; i < dates.length; i += 1) {
-    const gap = differenceInCalendarDays(parseISO(dates[i]), parseISO(dates[i - 1]))
-    if (gap === 1) {
-      run += 1
-      if (run > longestStreak) longestStreak = run
-    } else if (gap > 1) {
-      run = 1
-    }
-  }
-
-  const yesterday = shiftLocalDate(today, -1)
-  today = localDateString(),
-  history?: readonly ScheduleVersion[],
-): HabitStreakSummary {
-  const uniqueDates = [...new Set(checkIns
-    .filter(item => item.habitId === habitId && isValidDateString(item.date) && item.date <= today && isScheduled(history, item.date))
-    .map(item => item.date))].sort()
   const dateSet = new Set(uniqueDates)
   const previous = (day: string) => previousScheduledDate(history, shiftLocalDate(day, -1))
-  let cursor = previousScheduledDate(history, today)
+  let cursor = previousScheduledDate(history, safeToday)
+
   // Today's occurrence is not missed until the day ends.
-  if (cursor === today && !dateSet.has(today)) cursor = previous(today)
+  if (cursor === safeToday && !dateSet.has(safeToday)) {
+    cursor = previous(safeToday)
+  }
+
   let currentStreak = 0
   while (cursor && dateSet.has(cursor)) {
-    currentStreak++
+    currentStreak += 1
     cursor = previous(cursor)
   }
 
-  const window7 = recentLocalDates(7, today)
-  const window30 = recentLocalDates(30, today)
-  const checked7d = window7.filter((d) => dateSet.has(d)).length
-  const checked30d = window30.filter((d) => dateSet.has(d)).length
+  let longestStreak = 0
+  let run = 0
+  for (let i = 0; i < uniqueDates.length; i += 1) {
+    run = i > 0 && previous(uniqueDates[i]) === uniqueDates[i - 1] ? run + 1 : 1
+    if (run > longestStreak) longestStreak = run
+  }
+
+  const start7d = shiftLocalDate(safeToday, -6)
+  const start30d = shiftLocalDate(safeToday, -29)
+  const checked7d = uniqueDates.filter((day) => day >= start7d).length
+  const checked30d = uniqueDates.filter((day) => day >= start30d).length
+  const expected7d = countScheduledDates(history, start7d, safeToday)
+  const expected30d = countScheduledDates(history, start30d, safeToday)
 
   return {
     currentStreak,
     longestStreak,
-    rate7d: checked7d / 7,
-    rate30d: checked30d / 30,
     checked7d,
     checked30d,
-    lastCheckInDate: dates[dates.length - 1]
-  let longestStreak = 0
-  let run = 0
-  for (let i = 0; i < uniqueDates.length; i++) {
-    run = i > 0 && previous(uniqueDates[i]) === uniqueDates[i - 1] ? run + 1 : 1
-    longestStreak = Math.max(longestStreak, run)
-  }
-  const start7d = shiftLocalDate(today, -6)
-  const start30d = shiftLocalDate(today, -29)
-  const checked7d = uniqueDates.filter(day => day >= start7d).length
-  const checked30d = uniqueDates.filter(day => day >= start30d).length
-  const expected7d = countScheduledDates(history, start7d, today)
-  const expected30d = countScheduledDates(history, start30d, today)
-  return {
-    currentStreak, longestStreak, checked7d, checked30d,
-    rate7d: expected7d ? Math.round(checked7d / expected7d * 100) : 0,
-    rate30d: expected30d ? Math.round(checked30d / expected30d * 100) : 0,
-    lastCheckInDate: uniqueDates[uniqueDates.length - 1] ?? null,
+    rate7d: expected7d ? Math.round((checked7d / expected7d) * 100) : 0,
+    rate30d: expected30d ? Math.round((checked30d / expected30d) * 100) : 0,
+    lastCheckInDate: uniqueDates[uniqueDates.length - 1] ?? null
   }
 }
 
