@@ -6,7 +6,8 @@ import {
   analyzeReflectionTrends,
   calculateHabitResolutionAlignment,
   classifyResolutionPace,
-  generateAdaptiveCoachRecommendations
+  generateAdaptiveCoachRecommendations,
+  type CoachRecommendation
 } from '../../domain/analytics'
 import type { CheckIn, Habit, ProgressEntry, Resolution, ResolutionReview } from '../../domain/types'
 import { useLocalToday } from '../../hooks/useLocalToday'
@@ -78,8 +79,12 @@ export function CoachPage() {
 
   const orderedRecommendations = useMemo(() => {
     if (!focusedResolution) return recommendations
-    const matching = recommendations.filter((rec) => rec.targetId === focusedResolution.id)
-    const remaining = recommendations.filter((rec) => rec.targetId !== focusedResolution.id)
+    const matching = recommendations.filter(
+      (rec: CoachRecommendation) => rec.targetId === focusedResolution.id
+    )
+    const remaining = recommendations.filter(
+      (rec: CoachRecommendation) => rec.targetId !== focusedResolution.id
+    )
     return matching.length > 0 ? [...matching, ...remaining] : recommendations
   }, [recommendations, focusedResolution])
 
@@ -109,8 +114,12 @@ export function CoachPage() {
   }, [focusedResolution, entries, activeHabits, checkIns, reviews, today])
 
   const glopMood: GlopMood = useMemo(() => {
-    if (orderedRecommendations.some((rec) => rec.priority === 'high')) return 'cheering'
-    if (orderedRecommendations.some((rec) => rec.category === 'celebration')) return 'cheering'
+    if (orderedRecommendations.some((rec: CoachRecommendation) => rec.priority === 'high')) {
+      return 'cheering'
+    }
+    if (orderedRecommendations.some((rec: CoachRecommendation) => rec.category === 'celebration')) {
+      return 'cheering'
+    }
     return 'happy'
   }, [orderedRecommendations])
 
@@ -173,7 +182,7 @@ export function CoachPage() {
           <section className="surface-panel mt-4 p-5">
             <h2 className="section-title">Adaptive recommendations</h2>
             <div className="pace-list">
-              {orderedRecommendations.map((rec) => (
+              {orderedRecommendations.map((rec: CoachRecommendation) => (
                 <article key={rec.id} className="pace-card">
                   <div className="pace-card-top">
                     <strong>{rec.title}</strong>
