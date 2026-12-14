@@ -333,4 +333,55 @@ export function calculateResolutionVelocity(
   let total7d = 0
   let total30d = 0
   const active7d = new Set<string>()
-  const active30d =
+  const active30d = new Set<string>()
+
+  for (const entry of entries) {
+    if (entry.resolutionId !== resolution.id || !isValidDateString(entry.date)) {
+      continue
+    }
+
+    const amount = finiteNumber(Number(entry.value), 0)
+
+    if (window30.has(entry.date)) {
+      total30d += amount
+      active30d.add(entry.date)
+    }
+
+    if (window7.has(entry.date)) {
+      total7d += amount
+      active7d.add(entry.date)
+    }
+  }
+
+  const activeDays7d = active7d.size
+  const activeDays30d = active30d.size
+  const dailyRate7d = total7d / 7
+  const dailyRate30d = total30d / 30
+  const target = Math.max(0, finiteNumber(resolution.target, 0))
+  const percentOfTarget7d = target > 0 ? (total7d / target) * 100 : 0
+  const percentOfTarget30d = target > 0 ? (total30d / target) * 100 : 0
+
+  let trend: VelocityTrend = 'inactive'
+  if (total7d === 0 && total30d === 0) {
+    trend = 'inactive'
+  } else if (dailyRate7d > dailyRate30d * 1.1) {
+    trend = 'accelerating'
+  } else if (dailyRate7d < dailyRate30d * 0.9) {
+    trend = 'slowing'
+  } else {
+    trend = 'steady'
+  }
+
+  return {
+    resolutionId: resolution.id,
+    total7d,
+    total30d,
+    activeDays7d,
+    activeDays30d,
+    dailyRate7d,
+    dailyRate30d,
+    percentOfTarget7d,
+    percentOfTarget30d,
+    trend,
+  }
+}
