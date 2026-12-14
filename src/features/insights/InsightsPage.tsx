@@ -127,7 +127,7 @@ export function InsightsPage() {
           resolution,
           pace: calculateResolutionPace(resolution, resEntries, today),
           projection: classifyResolutionPace(resolution, resEntries, today),
-          alignment: calculateHabitResolutionAlignment(resolution, habits, resEntries, checkIns, today)
+          alignment: calculateHabitResolutionAlignment(resolution, habits, checkIns, resEntries, today)
         }
       }),
     [activeResolutions, entries, habits, checkIns, today]
@@ -139,8 +139,8 @@ export function InsightsPage() {
   )
 
   const reflectionSummary = useMemo(
-    () => analyzeReflectionTrends(reviews, resolutions, entries, habits, checkIns, today),
-    [reviews, resolutions, entries, habits, checkIns, today]
+    () => analyzeReflectionTrends(reviews, checkIns, entries, today),
+    [reviews, checkIns, entries, today]
   )
 
   const best = habitInsights[0]
