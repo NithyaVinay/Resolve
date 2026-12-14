@@ -11,6 +11,8 @@ import {
 import type { CheckIn, Habit, ProgressEntry, Resolution, ResolutionReview } from '../../domain/types'
 import { useLocalToday } from '../../hooks/useLocalToday'
 
+type GlopMood = 'happy' | 'thinking' | 'cheering' | 'gentle'
+
 const CATEGORY_FALLBACK_ADVICE: Record<string, string> = {
   health: 'Protect steady energy with small daily steps instead of trying to catch up all at once.',
   fitness: 'Short, repeatable sessions build lasting momentum—keep your scheduled workouts realistic.',
@@ -106,8 +108,8 @@ export function CoachPage() {
     }
   }, [focusedResolution, entries, activeHabits, checkIns, reviews, today])
 
-  const glopMood = useMemo(() => {
-    if (orderedRecommendations.some((rec) => rec.priority === 'high')) return 'encouraging'
+  const glopMood: GlopMood = useMemo(() => {
+    if (orderedRecommendations.some((rec) => rec.priority === 'high')) return 'cheering'
     if (orderedRecommendations.some((rec) => rec.category === 'celebration')) return 'cheering'
     return 'happy'
   }, [orderedRecommendations])
