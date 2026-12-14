@@ -128,7 +128,8 @@ export function calculateResolutionPace(
   today = localDateString()
 ): ResolutionPace {
   const target = Math.max(0, resolution.target)
-  const total = totalProgress(entries, resolution.id)
+  const resolutionEntries = entries.filter((entry) => entry.resolutionId === resolution.id)
+  const total = totalProgress(resolutionEntries)
   const remaining = Math.max(0, target - total)
   const percentComplete = progressPercent(total, target)
 
@@ -316,6 +317,11 @@ function finiteNumber(value: number, fallback = 0): number {
   return Number.isFinite(value) ? value : fallback
 }
 
+function clampBounded(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min
+  return Math.min(max, Math.max(min, value))
+}
+
 export function calculateResolutionVelocity(
   resolution: Resolution,
   entries: ProgressEntry[],
@@ -377,6 +383,428 @@ export function calculateResolutionVelocity(
     dailyRate30d,
     percentOfTarget7d,
     percentOfTarget30d,
-    trend,
+    trend
   }
+}
+
+export function calculateWorkspaceVelocity(
+  resolutions: Resolution[],
+  entries: ProgressEntry[],
+  habits: Habit[],
+  checkIns: CheckIn[],
+  today = localDateString()
+): WorkspaceVelocitySummary {
+  const safeToday = safeTodayDate(today)
+  const activeResolutions = resolutions.filter((r) => !r.archived)
+  const activeHabits = habits.filter((h) => !h.archived)
+
+  const resolutionVelocities = activeResolutions.map((resolution) =>
+    calculateResolutionVelocity(resolution, entries, safeToday)
+  )
+
+  const totalProgress7d = resolutionVelocities.reduce((sum, item) => sum + item.total7d, 0)
+  const totalProgress30d = resolutionVelocities.reduce((sum, item) => sum + item.total30d, 0)
+
+  const averageResolutionDailyRate7d =
+    activeResolutions.length > 0
+      ? resolutionVelocities.reduce((sum, item) => sum + item.dailyRate7d, 0) /
+        activeResolutions.length
+      : 0
+
+  const averageResolutionDailyRate30d =
+    activeResolutions.length > 0
+      ? resolutionVelocities.reduce((sum, item) => sum + item.dailyRate30d, 0) /
+        activeResolutions.length
+      : 0
+
+  const habitSummaries = activeHabits.map((habit) =>
+    calculateHabitStreaks(checkIns, habit.id, safeToday)
+  )
+
+  const averageHabitRate7d =
+    habitSummaries.length > 0
+      ? habitSummaries.reduce((sum, item) => sum + item.rate7d, 0) / habitSummaries.length
+      : 0
+
+  const averageHabitRate30d =
+    habitSummaries.length > 0
+      ? habitSummaries.reduce((sum, item) => sum + item.rate30d, 0) / habitSummaries.length
+      : 0
+
+  return {
+    activeResolutionCount: activeResolutions.length,
+    activeHabitCount: activeHabits.length,
+    totalProgress7d,
+    totalProgress30d,
+    averageResolutionDailyRate7d,
+    averageResolutionDailyRate30d,
+    averageHabitRate7d,
+    averageHabitRate30d,
+    resolutions: resolutionVelocities
+  }
+}
+
+export function classifyResolutionPace(
+  resolution: Resolution,
+  entries: ProgressEntry[],
+  today = localDateString()
+): ResolutionPaceProjection {
+  const safeToday = safeTodayDate(today)
+  const pace = calculateResolutionPace(resolution, entries, safeToday)
+  const velocity = calculateResolutionVelocity(resolution, entries, safeToday)
+
+  const hasValidStartDate = isValidDateString(resolution.startDate)
+  const hasValidDeadline = isValidDateString(resolution.deadline)
+  const isArchived = Boolean(resolution.archived)
+  const isOverdue =
+    hasValidDeadline &&
+    differenceInCalendarDays(parseISO(safeToday), parseISO(resolution.deadline)) > 0 &&
+    pace.status !== 'completed'
+
+  const projectedCompletionDate = pace.projectedCompletionDate
+  const projectedDaysDeltaFromDeadline =
+    hasValidDeadline && projectedCompletionDate
+      ? differenceInCalendarDays(parseISO(resolution.deadline), parseISO(projectedCompletionDate))
+      : null
+
+  let classification: PaceRiskClassification
+  if (pace.status === 'completed') {
+    classification = 'completed'
+  } else if (pace.status === 'not-started') {
+    classification = 'not-started'
+  } else if (!hasValidDeadline) {
+    classification = 'no-deadline'
+  } else if (isOverdue || (velocity.total7d === 0 && pace.daysElapsed >= 7)) {
+    classification = 'stalled'
+  } else if (pace.status === 'behind' || (projectedDaysDeltaFromDeadline !== null && projectedDaysDeltaFromDeadline < 0)) {
+    classification = 'at-risk'
+  } else {
+    classification = 'on-track'
+  }
+
+  return {
+    resolutionId: resolution.id,
+    classification,
+    pace,
+    velocity,
+    hasValidDeadline,
+    hasValidStartDate,
+    isOverdue,
+    isArchived,
+    projectedCompletionDate,
+    projectedDaysDeltaFromDeadline
+  }
+}
+
+export function calculateHabitResolutionAlignment(
+  resolution: Resolution,
+  habits: Habit[],
+  checkIns: CheckIn[],
+  entries: ProgressEntry[],
+  today = localDateString()
+): HabitResolutionAlignment {
+  const safeToday = safeTodayDate(today)
+  const linkedHabits = habits.filter((h) => !h.archived && h.resolutionId === resolution.id)
+  const linkedHabitIds = linkedHabits.map((h) => h.id)
+
+  const window30Set = new Set(recentLocalDates(30, safeToday))
+  const progressDaysSet = new Set(
+    entries
+      .filter(
+        (entry) =>
+          entry.resolutionId === resolution.id &&
+          isValidDateString(entry.date) &&
+          window30Set.has(entry.date)
+      )
+      .map((entry) => entry.date)
+  )
+
+  if (linkedHabits.length === 0) {
+    return {
+      resolutionId: resolution.id,
+      linkedHabitCount: 0,
+      linkedHabitIds: [],
+      habitCheckInRate7d: 0,
+      habitCheckInRate30d: 0,
+      bestHabitStreak: 0,
+      progressActiveDaysWindow: progressDaysSet.size,
+      habitActiveDaysWindow: 0,
+      coOccurrenceDays: 0,
+      alignmentScore: 0,
+      signal: 'no-linked-habits'
+    }
+  }
+
+  const summaries = linkedHabits.map((habit) =>
+    calculateHabitStreaks(checkIns, habit.id, safeToday)
+  )
+
+  const habitCheckInRate7d = Math.round(
+    summaries.reduce((sum, s) => sum + s.rate7d, 0) / summaries.length
+  )
+  const habitCheckInRate30d = Math.round(
+    summaries.reduce((sum, s) => sum + s.rate30d, 0) / summaries.length
+  )
+  const bestHabitStreak = Math.max(0, ...summaries.map((s) => s.currentStreak))
+
+  const linkedIdSet = new Set(linkedHabitIds)
+  const habitDaysSet = new Set(
+    checkIns
+      .filter(
+        (item) =>
+          linkedIdSet.has(item.habitId) &&
+          isValidDateString(item.date) &&
+          window30Set.has(item.date)
+      )
+      .map((item) => item.date)
+  )
+
+  let coOccurrenceDays = 0
+  for (const day of progressDaysSet) {
+    if (habitDaysSet.has(day)) {
+      coOccurrenceDays += 1
+    }
+  }
+
+  const unionDays = new Set([...progressDaysSet, ...habitDaysSet]).size
+  const overlapRatio = unionDays > 0 ? coOccurrenceDays / unionDays : 0
+  const rawScore = habitCheckInRate30d * 0.5 + overlapRatio * 50
+  const alignmentScore = Math.round(clampBounded(rawScore, 0, 100))
+
+  let signal: HabitAlignmentSignal
+  if (habitCheckInRate7d >= 60 && progressDaysSet.size >= 3 && coOccurrenceDays >= 2) {
+    signal = 'strong-alignment'
+  } else if (habitCheckInRate7d >= 50 && progressDaysSet.size < 2) {
+    signal = 'habit-leading'
+  } else if (progressDaysSet.size >= 3 && habitCheckInRate7d < 30) {
+    signal = 'progress-leading'
+  } else {
+    signal = 'disconnected'
+  }
+
+  return {
+    resolutionId: resolution.id,
+    linkedHabitCount: linkedHabits.length,
+    linkedHabitIds,
+    habitCheckInRate7d,
+    habitCheckInRate30d,
+    bestHabitStreak,
+    progressActiveDaysWindow: progressDaysSet.size,
+    habitActiveDaysWindow: habitDaysSet.size,
+    coOccurrenceDays,
+    alignmentScore,
+    signal
+  }
+}
+
+export function analyzeReflectionTrends(
+  reviews: ResolutionReview[],
+  checkIns: CheckIn[],
+  entries: ProgressEntry[],
+  today = localDateString()
+): ReflectionTrendSummary {
+  const safeToday = safeTodayDate(today)
+  const validReviews = [...reviews]
+    .filter((rev) => isValidDateString(rev.date) && Number.isFinite(Number(rev.rating)))
+    .sort((a, b) => a.date.localeCompare(b.date))
+
+  const window7Set = new Set(recentLocalDates(7, safeToday))
+  const recentCheckIns = checkIns.filter(
+    (item) => isValidDateString(item.date) && window7Set.has(item.date)
+  )
+  const recentEntries = entries.filter(
+    (entry) => isValidDateString(entry.date) && window7Set.has(entry.date)
+  )
+
+  const uniqueHabitIds7d = new Set(recentCheckIns.map((item) => item.habitId)).size
+  const uniqueActiveDays7d = new Set([
+    ...recentCheckIns.map((item) => item.date),
+    ...recentEntries.map((entry) => entry.date)
+  ]).size
+
+  const habitAdherenceRate = Math.round(
+    clampBounded((uniqueActiveDays7d / 7) * 100 + uniqueHabitIds7d * 5, 0, 100)
+  )
+  const resolutionMomentumRate = Math.round(
+    clampBounded((new Set(recentEntries.map((e) => e.date)).size / 7) * 100, 0, 100)
+  )
+
+  if (validReviews.length === 0) {
+    return {
+      reviewCount: 0,
+      averageRating: 0,
+      recentAverageRating: 0,
+      previousAverageRating: null,
+      ratingDelta: 0,
+      trend: 'insufficient-data',
+      latestRating: null,
+      latestReviewDate: null,
+      habitAdherenceRate,
+      resolutionMomentumRate,
+      mismatchSignal: 'insufficient-data'
+    }
+  }
+
+  const ratings = validReviews.map((rev) => Number(rev.rating))
+  const averageRating = Number(
+    (ratings.reduce((sum, r) => sum + r, 0) / ratings.length).toFixed(2)
+  )
+
+  const splitIndex = Math.max(1, Math.floor(ratings.length / 2))
+  const previousSlice = ratings.slice(0, splitIndex)
+  const recentSlice = ratings.slice(splitIndex)
+
+  const recentAverageRating = Number(
+    (recentSlice.reduce((sum, r) => sum + r, 0) / recentSlice.length).toFixed(2)
+  )
+  const previousAverageRating =
+    ratings.length >= 2
+      ? Number((previousSlice.reduce((sum, r) => sum + r, 0) / previousSlice.length).toFixed(2))
+      : null
+
+  const ratingDelta =
+    previousAverageRating !== null
+      ? Number((recentAverageRating - previousAverageRating).toFixed(2))
+      : 0
+
+  let trend: ReflectionTrendDirection = 'insufficient-data'
+  if (ratings.length < 2) {
+    trend = 'insufficient-data'
+  } else if (ratingDelta >= 0.35) {
+    trend = 'improving'
+  } else if (ratingDelta <= -0.35) {
+    trend = 'declining'
+  } else {
+    trend = 'stable'
+  }
+
+  const latestReview = validReviews[validReviews.length - 1]
+  const normalizedRatingPct = clampBounded(((latestReview.rating - 1) / 4) * 100, 0, 100)
+  const actualActivityPct = (habitAdherenceRate + resolutionMomentumRate) / 2
+
+  let mismatchSignal: ReflectionMismatchSignal = 'aligned'
+  if (normalizedRatingPct - actualActivityPct >= 25) {
+    mismatchSignal = 'optimistic-reflection'
+  } else if (actualActivityPct - normalizedRatingPct >= 25) {
+    mismatchSignal = 'underestimated-progress'
+  }
+
+  return {
+    reviewCount: validReviews.length,
+    averageRating,
+    recentAverageRating,
+    previousAverageRating,
+    ratingDelta,
+    trend,
+    latestRating: Number(latestReview.rating),
+    latestReviewDate: latestReview.date,
+    habitAdherenceRate,
+    resolutionMomentumRate,
+    mismatchSignal
+  }
+}
+
+export function generateAdaptiveCoachRecommendations(
+  input: CoachRecommendationInput
+): CoachRecommendation[] {
+  const safeToday = safeTodayDate(input.today)
+  const activeResolutions = input.resolutions.filter((r) => !r.archived)
+  const activeHabits = input.habits.filter((h) => !h.archived)
+  const reviews = input.reviews ?? []
+
+  const recommendations: CoachRecommendation[] = []
+
+  for (const resolution of activeResolutions) {
+    const projection = classifyResolutionPace(resolution, input.entries, safeToday)
+    const alignment = calculateHabitResolutionAlignment(
+      resolution,
+      activeHabits,
+      input.checkIns,
+      input.entries,
+      safeToday
+    )
+
+    if (projection.classification === 'completed') {
+      recommendations.push({
+        id: `celebration-${resolution.id}`,
+        priority: 'low',
+        category: 'celebration',
+        title: `Completed: ${resolution.title}`,
+        message: `You hit your target for ${resolution.title}. Lock in your supporting habits so the gain sticks.`,
+        targetId: resolution.id
+      })
+      continue
+    }
+
+    if (projection.classification === 'stalled' || projection.classification === 'at-risk') {
+      recommendations.push({
+        id: `pace-${resolution.id}`,
+        priority: 'high',
+        category: 'pace',
+        title: `Refocus pace on ${resolution.title}`,
+        message: `Current pace is ${projection.classification}. Aim for about ${projection.pace.requiredDailyRate.toFixed(1)} ${resolution.unit}/day across the remaining ${projection.pace.daysRemaining} day(s).`,
+        targetId: resolution.id
+      })
+    } else if (projection.velocity.trend === 'slowing') {
+      recommendations.push({
+        id: `momentum-${resolution.id}`,
+        priority: 'medium',
+        category: 'momentum',
+        title: `Rebuild momentum for ${resolution.title}`,
+        message: `Your 7-day pace slowed compared to your 30-day average. Log a small session today to keep the streak moving.`,
+        targetId: resolution.id
+      })
+    }
+
+    if (alignment.signal === 'no-linked-habits') {
+      recommendations.push({
+        id: `alignment-link-${resolution.id}`,
+        priority: 'medium',
+        category: 'habit-alignment',
+        title: `Link a habit to ${resolution.title}`,
+        message: `No active habits are linked to ${resolution.title} yet. Pairing it with a recurring habit makes progress easier to sustain.`,
+        targetId: resolution.id
+      })
+    } else if (alignment.signal === 'disconnected' || alignment.signal === 'habit-leading') {
+      recommendations.push({
+        id: `alignment-sync-${resolution.id}`,
+        priority: 'medium',
+        category: 'habit-alignment',
+        title: `Connect habit check-ins to ${resolution.title}`,
+        message: `Your linked habit activity and logged resolution progress are out of sync. Record progress right after completing a linked habit.`,
+        targetId: resolution.id
+      })
+    }
+  }
+
+  const reflection = analyzeReflectionTrends(reviews, input.checkIns, input.entries, safeToday)
+  if (reflection.mismatchSignal === 'underestimated-progress') {
+    recommendations.push({
+      id: 'reflection-underestimated',
+      priority: 'low',
+      category: 'reflection',
+      title: 'Give yourself credit for steady progress',
+      message: 'Your recent check-in and progress activity are stronger than your reflection rating suggests.'
+    })
+  } else if (reflection.mismatchSignal === 'optimistic-reflection') {
+    recommendations.push({
+      id: 'reflection-optimistic',
+      priority: 'low',
+      category: 'reflection',
+      title: 'Align reflections with recent check-ins',
+      message: 'Your reflection ratings are higher than recent logged activity—pick one small habit check-in to back it up.'
+    })
+  }
+
+  if (recommendations.length === 0) {
+    recommendations.push({
+      id: 'momentum-steady',
+      priority: 'low',
+      category: 'momentum',
+      title: 'Keep your steady rhythm going',
+      message: 'Your resolutions and habits are moving along steadily. Stay consistent with one check-in today.'
+    })
+  }
+
+  return recommendations
 }
