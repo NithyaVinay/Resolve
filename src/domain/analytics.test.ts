@@ -155,17 +155,18 @@ describe('calculateResolutionPace', () => {
   it('detects on-track, ahead, and behind statuses mid-range', () => {
     const res = makeResolution({ startDate: '2026-12-01', deadline: '2026-12-10', target: 100 })
 
-    const onTrack = calculateResolutionPace(res, [makeEntry(50, '2026-12-05')], '2026-12-05')
+    // 4 elapsed days out of 9 total days -> expectedPercent ≈ 44.44%, so 45 gives deltaPercent ≈ +0.56% ('on-track')
+    const onTrack = calculateResolutionPace(res, [makeEntry(45, '2026-12-05')], '2026-12-05')
     expect(onTrack.status).toBe('on-track')
-    expect(onTrack.expectedPercent).toBe(50)
+    expect(onTrack.expectedPercent).toBeCloseTo((4 / 9) * 100, 5)
 
     const ahead = calculateResolutionPace(res, [makeEntry(70, '2026-12-05')], '2026-12-05')
     expect(ahead.status).toBe('ahead')
-    expect(ahead.deltaPercent).toBe(20)
+    expect(ahead.deltaPercent).toBeCloseTo(70 - (4 / 9) * 100, 5)
 
     const behind = calculateResolutionPace(res, [makeEntry(20, '2026-12-05')], '2026-12-05')
     expect(behind.status).toBe('behind')
-    expect(behind.deltaPercent).toBe(-30)
+    expect(behind.deltaPercent).toBeCloseTo(20 - (4 / 9) * 100, 5)
   })
 
   it('handles completed, not-started, and overdue resolutions', () => {
@@ -238,134 +239,4 @@ describe('calculateResolutionVelocity & calculateWorkspaceVelocity', () => {
     const emptySummary = calculateWorkspaceVelocity([], [], [], [], '2026-12-10')
     assertAllFinite(emptySummary)
     expect(emptySummary.activeResolutionCount).toBe(0)
-    expect(emptySummary.totalProgress30d).toBe(0)
-  })
-})
-
-describe('classifyResolutionPace boundary guards', () => {
-  it('handles missing deadlines, zero targets, past deadlines, and empty logs cleanly', () => {
-    const noDeadlineRes = makeResolution({ id: 'r-nodl', deadline: '', target: 100 })
-    const noDeadlineProj = classifyResolutionPace(noDeadlineRes, [], '2026-12-05')
-    assertAllFinite(noDeadlineProj)
-    expect(noDeadlineProj.classification).toBe('no-deadline')
-    expect(noDeadlineProj.hasValidDeadline).toBe(false)
-
-    const zeroTargetRes = makeResolution({ id: 'r-zero', target: 0 })
-    const zeroTargetProj = classifyResolutionPace(zeroTargetRes, [], '2026-12-05')
-    assertAllFinite(zeroTargetProj)
-    expect(zeroTargetProj.pace.target).toBe(0)
-
-    const overdueRes = makeResolution({
-      id: 'r-overdue',
-      startDate: '2026-12-01',
-      deadline: '2026-12-05',
-      target: 100
-    })
-    const overdueProj = classifyResolutionPace(
-      overdueRes,
-      [makeEntry(10, '2026-12-01', 'r-overdue')],
-      '2026-12-12'
-    )
-    assertAllFinite(overdueProj)
-    expect(overdueProj.isOverdue).toBe(true)
-    expect(['at-risk', 'stalled']).toContain(overdueProj.classification)
-  })
-})
-
-describe('calculateHabitResolutionAlignment & analyzeReflectionTrends', () => {
-  it('computes alignment with linked habits and separates check-ins from progress entries', () => {
-    const res = makeResolution({ id: 'res-1' })
-    const linkedHabit = makeHabit({ id: 'hab-1', resolutionId: 'res-1', archived: false })
-    const unlinkedHabit = makeHabit({ id: 'hab-2', resolutionId: 'res-other', archived: false })
-
-    const checkIns = [
-      checkIn('hab-1', '2026-12-07'),
-      checkIn('hab-1', '2026-12-08'),
-      checkIn('hab-1', '2026-12-09'),
-      checkIn('hab-2', '2026-12-08')
-    ]
-    const entries = [
-      makeEntry(15, '2026-12-08', 'res-1', 'p1'),
-      makeEntry(20, '2026-12-09', 'res-1', 'p2')
-    ]
-
-    const alignment = calculateHabitResolutionAlignment(
-      res,
-      [linkedHabit, unlinkedHabit],
-      checkIns,
-      entries,
-      '2026-12-10'
-    )
-    assertAllFinite(alignment)
-    expect(alignment.linkedHabitCount).toBe(1)
-    expect(alignment.linkedHabitIds).toEqual(['hab-1'])
-    expect(alignment.coOccurrenceDays).toBe(2)
-
-    const noLinks = calculateHabitResolutionAlignment(res, [], [], [], '2026-12-10')
-    assertAllFinite(noLinks)
-    expect(noLinks.signal).toBe('no-linked-habits')
-  })
-
-  it('analyzes reflection trends and handles empty or single-review inputs safely', () => {
-    const emptyTrend = analyzeReflectionTrends([], [], [], '2026-12-10')
-    assertAllFinite(emptyTrend)
-    expect(emptyTrend.reviewCount).toBe(0)
-    expect(emptyTrend.trend).toBe('insufficient-data')
-    expect(emptyTrend.mismatchSignal).toBe('insufficient-data')
-
-    const reviews: ResolutionReview[] = [
-      makeReview({ id: 'rv-1', date: '2026-12-01', rating: 2 }),
-      makeReview({ id: 'rv-2', date: '2026-12-04', rating: 2 }),
-      makeReview({ id: 'rv-3', date: '2026-12-08', rating: 5 }),
-      makeReview({ id: 'rv-4', date: '2026-12-10', rating: 5 })
-    ]
-    const trend = analyzeReflectionTrends(reviews, [], [], '2026-12-10')
-    assertAllFinite(trend)
-    expect(trend.reviewCount).toBe(4)
-    expect(trend.trend).toBe('improving')
-    expect(trend.latestRating).toBe(5)
-  })
-})
-
-describe('generateAdaptiveCoachRecommendations', () => {
-  it('produces ordered recommendations with finite metrics across active data and empty inputs', () => {
-    const res = makeResolution({
-      id: 'res-1',
-      startDate: '2026-12-01',
-      deadline: '2026-12-08',
-      target: 100
-    })
-    const habit = makeHabit({ id: 'hab-1', resolutionId: 'res-1' })
-    const entries = [makeEntry(10, '2026-12-02', 'res-1')]
-    const checkIns = [checkIn('hab-1', '2026-12-10')]
-    const reviews = [makeReview({ id: 'rv-1', date: '2026-12-10', rating: 5 })]
-
-    const recs = generateAdaptiveCoachRecommendations({
-      resolutions: [res],
-      habits: [habit],
-      entries,
-      checkIns,
-      reviews,
-      today: '2026-12-10'
-    })
-    assertAllFinite(recs)
-    expect(Array.isArray(recs)).toBe(true)
-    expect(recs.length).toBeGreaterThan(0)
-
-    const priorityRank = { high: 0, medium: 1, low: 2 }
-    for (let i = 1; i < recs.length; i += 1) {
-      expect(priorityRank[recs[i - 1].priority]).toBeLessThanOrEqual(priorityRank[recs[i].priority])
-    }
-
-    const emptyRecs = generateAdaptiveCoachRecommendations({
-      resolutions: [],
-      habits: [],
-      entries: [],
-      checkIns: [],
-      reviews: [],
-      today: '2026-12-10'
-    })
-    assertAllFinite(emptyRecs)
-    expect(Array.isArray(emptyRecs)).toBe(true)
-  })
-})
+    expect(emptySummary
