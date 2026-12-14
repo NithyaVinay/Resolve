@@ -89,25 +89,19 @@ export function InsightsPage() {
   const today = useLocalToday()
   const weekStart = shiftLocalDate(today, -6)
   const weekly = checkIns.filter((x) => x.date >= weekStart && x.date <= today).length
-
   const activeHabits = useMemo(() => habits.filter((x) => !x.archived), [habits])
   const activeResolutions = useMemo(() => resolutions.filter((x) => !x.archived), [resolutions])
-
-  const scheduledToday = activeHabits.filter(habit => isScheduled(habit.scheduleHistory, today))
+  const scheduledToday = activeHabits.filter((habit) => isScheduled(habit.scheduleHistory, today))
   const habitRate = scheduledToday.length
     ? Math.round(
-        (activeHabits.reduce(
+        (scheduledToday.reduce(
           (sum, x) => sum + (checkIns.some((y) => y.habitId === x.id && y.date === today) ? 1 : 0),
           0
         ) /
-          activeHabits.length) *
-          100
-        (scheduledToday.reduce((sum, x) => sum + (checkIns.some(y => y.habitId === x.id && y.date === today) ? 1 : 0), 0) /
           scheduledToday.length) *
-          100,
+          100
       )
     : 0
-
   const reviewAverage = reviews.length
     ? reviews.reduce((s, x) => s + x.rating, 0) / reviews.length
     : 0
@@ -117,12 +111,10 @@ export function InsightsPage() {
       activeHabits
         .map((habit) => ({
           habit,
-          streak: calculateHabitStreaks(checkIns, habit.id, today)
-          streak: calculateHabitStreaks(checkIns, habit.id, today, habit.scheduleHistory),
+          streak: calculateHabitStreaks(checkIns, habit.id, today, habit.scheduleHistory)
         }))
         .sort(
-          (a, b) =>
-            b.streak.currentStreak - a.streak.currentStreak || b.streak.rate30d - a.streak.rate30d
+          (a, b) => b.streak.currentStreak - a.streak.currentStreak || b.streak.rate30d - a.streak.rate30d
         ),
     [activeHabits, checkIns, today]
   )
@@ -135,7 +127,7 @@ export function InsightsPage() {
           resolution,
           pace: calculateResolutionPace(resolution, resEntries, today),
           projection: classifyResolutionPace(resolution, resEntries, today),
-          alignment: calculateHabitResolutionAlignment(resolution, habits, checkIns, entries, today)
+          alignment: calculateHabitResolutionAlignment(resolution, habits, resEntries, checkIns, today)
         }
       }),
     [activeResolutions, entries, habits, checkIns, today]
@@ -147,8 +139,8 @@ export function InsightsPage() {
   )
 
   const reflectionSummary = useMemo(
-    () => analyzeReflectionTrends(reviews, checkIns, entries, today),
-    [reviews, checkIns, entries, today]
+    () => analyzeReflectionTrends(reviews, resolutions, entries, habits, checkIns, today),
+    [reviews, resolutions, entries, habits, checkIns, today]
   )
 
   const best = habitInsights[0]
@@ -163,7 +155,6 @@ export function InsightsPage() {
         </div>
         <Glop mood="cheering" size="large" />
       </div>
-
       <div className="insight-grid mt-6">
         <article className="surface-panel p-5">
           <span className="panel-kicker">Habit check-ins · last 7 days</span>
@@ -186,17 +177,19 @@ export function InsightsPage() {
           <p className="text-muted">Goals you are working on</p>
         </article>
       </div>
-
       <section className="surface-panel mt-5 p-5">
         <h2 className="section-title">Rolling velocity &amp; reflection signals</h2>
         <p className="pace-subtext">
-          7d progress: <strong>{velocitySummary.totalProgress7d}</strong> ({velocitySummary.averageResolutionDailyRate7d.toFixed(1)}/day avg) · 30d progress: <strong>{velocitySummary.totalProgress30d}</strong> ({velocitySummary.averageResolutionDailyRate30d.toFixed(1)}/day avg)
+          7d progress: <strong>{velocitySummary.totalProgress7d}</strong> (
+          {velocitySummary.averageResolutionDailyRate7d.toFixed(1)}/day avg) · 30d progress:{' '}
+          <strong>{velocitySummary.totalProgress30d}</strong> (
+          {velocitySummary.averageResolutionDailyRate30d.toFixed(1)}/day avg)
         </p>
         <p className="pace-subtext mt-2">
-          Reflection signal: <strong>{MISMATCH_LABELS[reflectionSummary.mismatchSignal]}</strong> · Trend: <strong>{reflectionSummary.trend}</strong>
+          Reflection signal: <strong>{MISMATCH_LABELS[reflectionSummary.mismatchSignal]}</strong> ·
+          Trend: <strong>{reflectionSummary.trend}</strong>
         </p>
       </section>
-
       <section className="surface-panel mt-5 p-5">
         <h2 className="section-title">Resolution pace</h2>
         {resolutionPaces.length === 0 ? (
@@ -240,8 +233,8 @@ export function InsightsPage() {
                   </div>
                   <p className="pace-subtext mt-2">
                     Habit correlation: <strong>{ALIGNMENT_LABELS[alignment.signal]}</strong> (score{' '}
-                    {Math.round(alignment.alignmentScore)}/100 · {alignment.coOccurrenceDays} co-active days · 7d velocity{' '}
-                    {projection.velocity.total7d} {resolution.unit})
+                    {Math.round(alignment.alignmentScore)}/100 · {alignment.coOccurrenceDays}{' '}
+                    co-active days · 7d velocity {projection.velocity.total7d} {resolution.unit})
                   </p>
                 </article>
               )
@@ -249,7 +242,6 @@ export function InsightsPage() {
           </div>
         )}
       </section>
-
       <section className="surface-panel mt-4 p-5">
         <h2 className="section-title">Habit consistency</h2>
         {habitInsights.length === 0 ? (
@@ -257,7 +249,7 @@ export function InsightsPage() {
             Start checking off habits and your streaks will appear here.{' '}
             <Link className="text-link" to="/habits">
               Manage habits
-            </Link>
+            </Link>{' '}
             .
           </p>
         ) : (
@@ -279,7 +271,6 @@ export function InsightsPage() {
           </div>
         )}
       </section>
-
       <section className="surface-panel mt-4 p-5">
         <h2 className="section-title">Your consistency</h2>
         {best && best.streak.checked30d > 0 ? (
@@ -295,7 +286,6 @@ export function InsightsPage() {
           Insights are calculated locally from your browser storage using your local calendar dates.
         </p>
       </section>
-
       <section className="surface-panel mt-4 p-5">
         <h2 className="section-title">Progress entries</h2>
         <p>{entries.length} total progress entries across all resolutions.</p>
